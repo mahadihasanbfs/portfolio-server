@@ -36,6 +36,9 @@ const allowedOrigins = [
   "https://www.brightfuturesoft.com",
   "http://localhost:5173",
   "http://localhost:5010",
+  // Android and iOS app (Capacitor WebView origins)
+  "https://localhost",
+  "capacitor://localhost",
 
 ];
 
