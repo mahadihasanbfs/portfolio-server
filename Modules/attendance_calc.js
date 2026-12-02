@@ -4,7 +4,7 @@ const TZ_OFFSET_MIN = 6 * 60;
 const CONFIG = {
       startMinutes: 10 * 60, // office starts 10:00
       graceMinutes: 15, // check-in up to 10:15 is on time
-      weekend: [5, 6], // 0 = Sunday ... 5 = Friday, 6 = Saturday
+      weekend: [5], // 0 = Sunday ... 5 = Friday, 6 = Saturday
 };
 
 // { date: 'YYYY-MM-DD', minutes: minutes since local midnight } for a Date or ISO string.

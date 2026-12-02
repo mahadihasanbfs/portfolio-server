@@ -30,6 +30,36 @@ const HOLIDAYS = [
       { date: "2026-12-25", name: "Christmas Day" },
       { date: "2025-12-16", name: "Victory Day" },
       { date: "2025-12-25", name: "Christmas Day" },
+
+      { date: "2027-01-24", name: "Shab-e-Barat" },
+    { date: "2027-02-21", name: "Shaheed Dibosh (International Mother Language Day)" },
+
+    { date: "2027-03-08", name: "Eid-ul-Fitr Holiday" },
+    { date: "2027-03-09", name: "Eid-ul-Fitr Holiday" },
+    { date: "2027-03-10", name: "Eid-ul-Fitr (End of Ramadan)" },
+    { date: "2027-03-11", name: "Eid-ul-Fitr Holiday" },
+    { date: "2027-03-12", name: "Eid-ul-Fitr Holiday" },
+
+    { date: "2027-03-26", name: "Independence Day (National Day)" },
+    { date: "2027-04-14", name: "Pahela Baishakh (Bangla New Year)" },
+    { date: "2027-05-01", name: "May Day (Labour Day)" },
+
+    { date: "2027-05-15", name: "Eid-ul-Azha Holiday" },
+    { date: "2027-05-16", name: "Eid-ul-Azha Holiday" },
+    { date: "2027-05-17", name: "Eid-ul-Azha (Feast of Sacrifice)" },
+    { date: "2027-05-18", name: "Eid-ul-Azha Holiday" },
+    { date: "2027-05-19", name: "Eid-ul-Azha Holiday" },
+    { date: "2027-05-20", name: "Eid-ul-Azha Holiday" },
+
+    { date: "2027-05-20", name: "Buddha Purnima (Buddha Day)" },
+    { date: "2027-08-05", name: "July Mass Uprising Day" },
+
+    { date: "2027-10-09", name: "Durga Puja (Nabami)" },
+    { date: "2027-10-10", name: "Durga Puja (Bijoya Dashami)" },
+
+    { date: "2027-11-07", name: "National Revolution and Solidarity Day" },
+    { date: "2027-12-16", name: "Bijoy Dibosh (Victory Day)" },
+    { date: "2027-12-25", name: "Christmas Day" },
 ];
 
 // Recurring yearly company events: closed for bookings too.
@@ -39,7 +69,7 @@ const SPECIAL_DAYS = [
 ];
 
 // Weekend days (0 = Sunday ... 6 = Saturday). Matches the dashboard calendar.
-const WEEKEND_DAYS = [6];
+const WEEKEND_DAYS = [5];
 
 // Recurring weekly no-meeting windows, Dhaka time (day 0 = Sunday ... 6 = Saturday).
 const BLOCKED_WINDOWS = [
