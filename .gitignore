@@ -1,3 +1,6 @@
 # nodemodule 
 node_modules
 .env
+
+# WhatsApp login keys: never commit or deploy
+wa_session/

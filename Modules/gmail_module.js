@@ -2,7 +2,7 @@ const fetch = require("node-fetch");
 const nodemailer = require("nodemailer");
 const jwt = require("jsonwebtoken");
 const { ObjectId } = require("mongodb");
-const { gmail_accounts_collection, mail_sent_collection, mail_settings_collection } = require("../Collection/all_collection");
+const { gmail_accounts_collection, mail_sent_collection, mail_settings_collection, mail_scheduled_collection, user_collection } = require("../Collection/all_collection");
 const { JWT_SECRET } = require("../Middleware/admin_only");
 const h = require("./gmail_helpers");
 
@@ -11,6 +11,8 @@ const SCOPES = [
       "https://www.googleapis.com/auth/gmail.modify", // read, labels, star, trash
       "https://www.googleapis.com/auth/gmail.send",
 ];
+// Optional: lets mail send large files as Drive links. It reaches only the files this app uploads.
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
 // Secrets come from .env (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GMAIL_ENC_KEY); never hardcode them.
 require("dotenv").config();
@@ -95,7 +97,7 @@ const auth_url = (req, res, next) => {
                   client_id: e.clientId,
                   redirect_uri: e.redirectUri,
                   response_type: "code",
-                  scope: SCOPES.join(" "),
+                  scope: [...SCOPES, DRIVE_SCOPE].join(" "),
                   access_type: "offline",
                   // Always show Google's account chooser: the Gmail to link is often not the dashboard login email.
                   prompt: "select_account consent",
@@ -163,6 +165,7 @@ const callback = async (req, res) => {
                         email: profile.emailAddress,
                         refreshToken: h.encrypt(tokens.refresh_token, e.encKey),
                         accessToken: tokens.access_token,
+                        drive: granted.includes(DRIVE_SCOPE),
                         expiresAt: Date.now() + (tokens.expires_in || 3600) * 1000,
                         connectedAt: new Date().toISOString(),
                   } },
@@ -186,6 +189,55 @@ const disconnect = async (req, res, next) => {
                   await gmail_accounts_collection.deleteOne({ _id: account._id });
             }
             ok(res, null);
+      } catch (e) { next(e); }
+};
+
+/* ---------- Large files: Google Drive ---------- */
+
+const drive_account = async (req) => {
+      const account = await gmail_accounts_collection.findOne({ userId: String(req.user._id) });
+      if (!account?.drive) throw http_error(409, "To send large files, disconnect Gmail and connect it again, and allow Google Drive access.");
+      return account;
+};
+
+const drive_error = async (r) => {
+      const message = (await r.json().catch(() => ({}))).error?.message || "Google Drive request failed";
+      if (/has not been used|is disabled/i.test(message)) return http_error(503, "The Google Drive API is not enabled in Google Cloud for this app.");
+      return http_error(502, message);
+};
+
+// Opens a resumable upload in the sender's Drive. The browser then sends the file straight to Google.
+const drive_upload = async (req, res, next) => {
+      try {
+            const account = await drive_account(req);
+            const name = String(req.body?.name || "").trim().slice(0, 200);
+            const size = Number(req.body?.size);
+            const origin = String(req.body?.origin || "");
+            if (!name || !(size > 0)) throw http_error(400, "Invalid file");
+            if (!/^(http:\/\/localhost:\d+|https:\/\/(www\.)?brightfuturesoft\.com)$/.test(origin)) throw http_error(400, "Invalid origin");
+            const mimeType = /^[\w.+-]+\/[\w.+-]+$/.test(req.body?.mimeType || "") ? req.body.mimeType : "application/octet-stream";
+            const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable", {
+                  method: "POST",
+                  headers: { Authorization: `Bearer ${await access_token(account)}`, "content-type": "application/json", "x-upload-content-type": mimeType, "x-upload-content-length": String(size), origin },
+                  body: JSON.stringify({ name }),
+            });
+            if (!r.ok) throw await drive_error(r);
+            ok(res, { uploadUrl: r.headers.get("location") });
+      } catch (e) { next(e); }
+};
+
+// Lets anyone with the link open the uploaded file, and returns that link.
+const drive_share = async (req, res, next) => {
+      try {
+            const account = await drive_account(req);
+            const id = String(req.body?.id || "");
+            if (!/^[\w-]{10,}$/.test(id)) throw http_error(400, "Invalid file");
+            const headers = { Authorization: `Bearer ${await access_token(account)}`, "content-type": "application/json" };
+            const shared = await fetch(`https://www.googleapis.com/drive/v3/files/${id}/permissions`, { method: "POST", headers, body: JSON.stringify({ role: "reader", type: "anyone" }) });
+            if (!shared.ok) throw await drive_error(shared);
+            const info = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=webViewLink`, { headers });
+            if (!info.ok) throw await drive_error(info);
+            ok(res, { url: (await info.json()).webViewLink });
       } catch (e) { next(e); }
 };
 
@@ -310,12 +362,51 @@ const get_attachment = with_account(async (account, req, res) => {
 });
 
 const MAX_FILES = 10;
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+// Resend takes 40 MB per email after base64 encoding, which is about 28 MB of files.
+const MAX_ATTACHMENT_BYTES = 28 * 1024 * 1024;
 
 const EMAIL_RE = /^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/;
 const split_emails = (value) => String(value || "").split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
 
 // Sends through Resend as the employee's company address, then keeps our own copy for the Sent folder.
+// A scheduled message is stored with its attachments, and one database record holds at most 16 MB.
+const MAX_SCHEDULED_BYTES = 10 * 1024 * 1024;
+
+// Sends one stored message through the sender's Resend key and records it under Sent.
+const deliver = async (mail, apiKey) => {
+      let info;
+      try {
+            info = await transport_for(apiKey).sendMail({
+                  from: { name: mail.displayName, address: mail.fromAddress },
+                  to: mail.to, cc: mail.cc, bcc: mail.bcc,
+                  // Replies come back to the employee's own company mailbox, which this panel reads.
+                  replyTo: mail.replyTo,
+                  subject: mail.subject,
+                  html: mail.html || undefined,
+                  text: mail.text || undefined,
+                  inReplyTo: mail.inReplyTo || undefined,
+                  references: mail.references || undefined,
+                  attachments: mail.files.map((f) => ({ filename: h.clean_header(f.filename), content: f.data, encoding: "base64", contentType: f.contentType })),
+            });
+      } catch (err) {
+            // 535 = bad API key; 550/553 = the From domain is not verified in Resend.
+            const detail = err.response || err.message;
+            throw http_error(502, err.responseCode === 535 ? "Resend rejected your API key. Update it in Mail settings." : `Resend SMTP: ${detail}`);
+      }
+
+      await mail_sent_collection.insertOne({
+            userId: mail.userId,
+            messageId: info.messageId || "",
+            from: `${mail.displayName} <${mail.fromAddress}>`,
+            to: mail.to.join(", "), cc: mail.cc.join(", "), bcc: mail.bcc.join(", "),
+            subject: mail.subject, html: mail.html, text: mail.text,
+            threadId: mail.threadId, references: mail.references,
+            attachments: mail.files.map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: Math.floor((f.data.length * 3) / 4) })),
+            createdAt: new Date().toISOString(),
+      });
+      return info.messageId;
+};
+
 const send_message = async (req, res, next) => {
       try {
             const apiKey = await user_resend_key(req.user._id);
@@ -340,48 +431,78 @@ const send_message = async (req, res, next) => {
                   }
                   bytes += Math.floor((f.data.length * 3) / 4);
             }
-            if (bytes > MAX_ATTACHMENT_BYTES) throw http_error(413, "Attachments are over the 20 MB limit");
+            if (bytes > MAX_ATTACHMENT_BYTES) throw http_error(413, "Attachments are over the 28 MB limit");
 
-            const fromAddress = send_from(req.user);
-            const displayName = String(req.user.name || "Bright Future Soft").replace(/["<>\r\n]+/g, "").trim();
             const clean = (v) => h.clean_header(v);
+            const mail = {
+                  userId: String(req.user._id),
+                  displayName: String(req.user.name || "Bright Future Soft").replace(/["<>\r\n]+/g, "").trim(),
+                  fromAddress: send_from(req.user),
+                  replyTo: String(req.user.email || send_from(req.user)),
+                  to, cc, bcc,
+                  subject: clean(subject) || "(no subject)",
+                  html: html || "", text: text || "",
+                  threadId: threadId || "",
+                  inReplyTo: inReplyTo ? clean(inReplyTo) : "",
+                  references: references ? clean(references) : "",
+                  files: files.map((f) => ({ filename: f.filename, mimeType: f.mimeType, contentType: /^[\w.+-]+\/[\w.+-]+$/.test(f.mimeType || "") ? f.mimeType : "application/octet-stream", data: f.data })),
+            };
 
-            let info;
-            try {
-                  info = await transport_for(apiKey).sendMail({
-                        from: { name: displayName, address: fromAddress },
-                        to, cc, bcc,
-                        // Replies come back to the employee's own company mailbox, which this panel reads.
-                        replyTo: String(req.user.email || fromAddress),
-                        subject: clean(subject) || "(no subject)",
-                        html: html || undefined,
-                        text: text || undefined,
-                        inReplyTo: inReplyTo ? clean(inReplyTo) : undefined,
-                        references: references ? clean(references) : undefined,
-                        attachments: files.map((f) => ({
-                              filename: clean(f.filename),
-                              content: f.data,
-                              encoding: "base64",
-                              contentType: /^[\w.+-]+\/[\w.+-]+$/.test(f.mimeType || "") ? f.mimeType : "application/octet-stream",
-                        })),
-                  });
-            } catch (err) {
-                  // 535 = bad API key; 550/553 = the From domain is not verified in Resend.
-                  const detail = err.response || err.message;
-                  throw http_error(502, err.responseCode === 535 ? "Resend rejected your API key. Update it in Mail settings." : `Resend SMTP: ${detail}`);
+            if (req.body.scheduledAt) {
+                  const scheduledAt = new Date(req.body.scheduledAt);
+                  const wait = scheduledAt.getTime() - Date.now();
+                  if (!(wait > 0 && wait <= 90 * 24 * 60 * 60 * 1000)) throw http_error(400, "Choose a time between now and 90 days ahead");
+                  if (bytes > MAX_SCHEDULED_BYTES) throw http_error(413, "A scheduled message can carry 10 MB of attachments at most");
+                  await mail_scheduled_collection.insertOne({ ...mail, status: "scheduled", scheduledAt, createdAt: new Date() });
+                  return ok(res, { scheduledAt });
             }
 
-            await mail_sent_collection.insertOne({
-                  userId: String(req.user._id),
-                  messageId: info.messageId || "",
-                  from: `${displayName} <${fromAddress}>`,
-                  to: to.join(", "), cc: cc.join(", "), bcc: bcc.join(", "),
-                  subject: clean(subject) || "(no subject)", html: html || "", text: text || "",
-                  threadId: threadId || "", references: references || "",
-                  attachments: files.map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: Math.floor((f.data.length * 3) / 4) })),
-                  createdAt: new Date().toISOString(),
-            });
-            ok(res, { id: info.messageId });
+            ok(res, { id: await deliver(mail, apiKey) });
+      } catch (e) { next(e); }
+};
+
+// Sends every message that is due. Each is claimed first, so two runs cannot send it twice.
+// One cut off by a restart stays "sending" and is not retried, for the same reason.
+const run_due = async () => {
+      for (;;) {
+            const found = await mail_scheduled_collection.findOneAndUpdate({ status: "scheduled", scheduledAt: { $lte: new Date() } }, { $set: { status: "sending" } });
+            const mail = found && "value" in found ? found.value : found;
+            if (!mail) return;
+            try {
+                  const user = await user_collection.findOne({ _id: new ObjectId(mail.userId) });
+                  if (!user || user.active === false) throw new Error("The sender's account is no longer active");
+                  const apiKey = await user_resend_key(mail.userId);
+                  if (!apiKey) throw new Error("Add your Resend API key in Mail settings, then schedule again");
+                  await deliver(mail, apiKey);
+                  await mail_scheduled_collection.deleteOne({ _id: mail._id });
+            } catch (error) {
+                  await mail_scheduled_collection.updateOne({ _id: mail._id }, { $set: { status: "failed", error: error.message } });
+            }
+      }
+};
+
+// Called by a scheduler on serverless hosting (Authorization: Bearer $CRON_SECRET).
+const cron = async (req, res, next) => {
+      try {
+            const secret = process.env.CRON_SECRET;
+            if (!secret || req.header("Authorization") !== `Bearer ${secret}`) throw http_error(401, "Not allowed");
+            await run_due();
+            ok(res, {});
+      } catch (e) { next(e); }
+};
+
+const list_scheduled = async (req, res, next) => {
+      try {
+            ok(res, await mail_scheduled_collection.find({ userId: String(req.user._id) }, { projection: { to: 1, subject: 1, scheduledAt: 1, status: 1, error: 1 } }).sort({ scheduledAt: 1 }).limit(100).toArray());
+      } catch (e) { next(e); }
+};
+
+const cancel_scheduled = async (req, res, next) => {
+      try {
+            if (!ObjectId.isValid(req.params.id)) throw http_error(404, "Message not found");
+            const { deletedCount } = await mail_scheduled_collection.deleteOne({ _id: new ObjectId(req.params.id), userId: String(req.user._id), status: { $ne: "sending" } });
+            if (!deletedCount) throw http_error(409, "This message is already being sent or was removed");
+            ok(res, {});
       } catch (e) { next(e); }
 };
 
@@ -533,5 +654,5 @@ const delete_mail_settings = async (req, res, next) => {
 };
 
 module.exports = {
-      batch_messages, mark_all_read,
-      mail_settings, save_mail_settings, delete_mail_settings, status, auth_url, callback, disconnect, list_messages, get_message, get_attachment, send_message, modify_message, trash_message, unread_count };
+      batch_messages, mark_all_read, drive_upload, drive_share,
+      mail_settings, save_mail_settings, delete_mail_settings, status, auth_url, callback, disconnect, list_messages, get_message, get_attachment, send_message, run_due, cron, list_scheduled, cancel_scheduled, modify_message, trash_message, unread_count };

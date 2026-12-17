@@ -1,0 +1,14 @@
+const express = require("express");
+const router = express.Router();
+const { authenticate } = require("../Middleware/admin_only");
+const p = require("../Modules/push_module");
+
+router.use(authenticate);
+router.get("/config", p.config);
+router.post("/devices", p.register);
+router.delete("/devices", p.unregister);
+router.get("/people", p.ceo_only, p.people);
+router.get("/history", p.ceo_only, p.history);
+router.post("/send", p.ceo_only, p.send);
+
+module.exports = router;

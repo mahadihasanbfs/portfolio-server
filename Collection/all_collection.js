@@ -1,7 +1,8 @@
 const { MongoClient, ServerApiVersion } = require("mongodb");
 require("dotenv").config();
 
-const uri = `mongodb+srv://brightfuturesoft:brightfuturesoft@brightfuturesoft.b1ugidh.mongodb.net/?retryWrites=true&w=majority&appName=brightfuturesoft`;
+if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is not set");
+const uri = process.env.MONGODB_URI;
 
 
 
@@ -38,6 +39,7 @@ const acc_salary_profiles_collection = client.db("accounts").collection("salary_
 const acc_expenses_collection = client.db("accounts").collection("expenses");
 const mail_settings_collection = client.db("accounts").collection("mail_settings");
 const mail_sent_collection = client.db("accounts").collection("sent_mails");
+const mail_scheduled_collection = client.db("accounts").collection("scheduled_mails");
 const gmail_accounts_collection = client.db("accounts").collection("gmail_accounts");
 const att_records_collection = client.db("attendance").collection("records");
 const att_leaves_collection = client.db("attendance").collection("leaves");
@@ -48,7 +50,19 @@ const hr_roles_collection = client.db("hr").collection("roles");
 const hr_bank_collection = client.db("hr").collection("bank_info");
 const acc_counters_collection = client.db("accounts").collection("counters");
 
+const social_accounts_collection = client.db("social").collection("accounts");
+const social_posts_collection = client.db("social").collection("posts");
+const social_settings_collection = client.db("social").collection("settings");
+
+const push_devices_collection = client.db("hr").collection("push_devices");
+const push_messages_collection = client.db("hr").collection("push_messages");
+
 module.exports = {
+      push_devices_collection,
+      push_messages_collection,
+      social_accounts_collection,
+      social_posts_collection,
+      social_settings_collection,
       hr_settings_collection,
       sales_leads_collection,
       sales_visits_collection,
@@ -58,6 +72,7 @@ module.exports = {
       att_leaves_collection,
       mail_settings_collection,
       mail_sent_collection,
+      mail_scheduled_collection,
       gmail_accounts_collection,
       acc_clients_collection,
       acc_invoices_collection,

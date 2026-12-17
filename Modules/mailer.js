@@ -1,12 +1,13 @@
 const nodemailer = require('nodemailer');
+require('dotenv').config();
 const ical = require('ical-generator').default; // Use .default for v3+ of ical-generator
 
 // Configure transporter for Gmail
 const transporter = nodemailer.createTransport({
       service: 'gmail',
       auth: {
-            user: 'brightfuturesoft@gmail.com',
-            pass: process.env.GMAIL_APP_PASSWORD, // set in .env; never commit a password
+            user: process.env.GMAIL_USER || 'brightfuturesoft@gmail.com',
+            pass: (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, ''), // set in .env; never commit a password
       },
 });
 

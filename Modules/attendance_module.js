@@ -3,6 +3,8 @@ const { att_records_collection, att_leaves_collection, user_collection, hr_setti
 const c = require("./attendance_calc");
 const pay = require("./payroll_calc");
 const discord = require("./discord_module");
+const { authenticate } = require("../Middleware/admin_only");
+const { effective, can } = require("../Middleware/access");
 
 const ok = (res, message, data) => res.send({ success: true, message, request_time: new Date().getTime(), data });
 const bad = (res, message, status = 400) =>
@@ -214,7 +216,35 @@ const balance = async (req, res, next) => {
 
 /* ============ admin ============ */
 
-const staff = () => user_collection.find({}, { projection: { name: 1, email: 1, designation: 1, image: 1 } }).sort({ name: 1 }).toArray();
+// Everyone under `managerId`, directly or through other managers (cycle-safe).
+const reports_of = async (managerId) => {
+      const all = await user_collection.find({ managerId: { $exists: true, $ne: "" } }, { projection: { managerId: 1 } }).toArray();
+      const kids = all.reduce((m, u) => m.set(u.managerId, [...(m.get(u.managerId) || []), String(u._id)]), new Map());
+      const seen = new Set();
+      const walk = (id) => (kids.get(id) || []).forEach((k) => { if (!seen.has(k) && k !== String(managerId)) { seen.add(k); walk(k); } });
+      walk(String(managerId));
+      return seen;
+};
+
+// Attendance views: people with the Attendance Management page see everyone (req.team_ids = null);
+// anyone else sees only the employees assigned under them, and gets 403 when nobody is.
+const team_or_admin = (req, res, next) =>
+      authenticate(req, res, async () => {
+            try {
+                  const access = await effective(req.user);
+                  req.access = access;
+                  if (can(access.permissions, "/dashboard/attendance-management")) { req.team_ids = null; return next(); }
+                  const ids = await reports_of(req.user._id);
+                  if (!ids.size) return bad(res, "You do not have access to this page", 403);
+                  req.team_ids = ids;
+                  next();
+            } catch (e) { next(e); }
+      });
+
+const staff = async (req) => {
+      const rows = await user_collection.find({}, { projection: { name: 1, email: 1, designation: 1, image: 1 } }).sort({ name: 1 }).toArray();
+      return req?.team_ids ? rows.filter((u) => req.team_ids.has(String(u._id))) : rows;
+};
 
 const daily = async (req, res, next) => {
       try {
@@ -222,7 +252,7 @@ const daily = async (req, res, next) => {
             if (!c.is_date(date)) return bad(res, "date must be YYYY-MM-DD");
             const holidays = holiday_set(await load_policy());
             const [users, records, leaves] = await Promise.all([
-                  staff(),
+                  staff(req),
                   att_records_collection.find({ date }).toArray(),
                   att_leaves_collection.find({ status: "approved", from: { $lte: date }, to: { $gte: date } }).toArray(),
             ]);
@@ -248,7 +278,7 @@ const monthly = async (req, res, next) => {
             const last = c.month_days(month).pop();
             const holidays = holiday_set(await load_policy());
             const [users, records, leaves] = await Promise.all([
-                  staff(),
+                  staff(req),
                   att_records_collection.find({ date: { $regex: `^${month}-` } }).toArray(),
                   att_leaves_collection.find({ status: "approved", from: { $lte: last }, to: { $gte: first } }).toArray(),
             ]);
@@ -318,6 +348,7 @@ const employee = async (req, res, next) => {
       try {
             const { userId } = req.params;
             if (!ObjectId.isValid(userId)) return bad(res, "Invalid id");
+            if (req.team_ids && !req.team_ids.has(userId)) return bad(res, "This employee is not assigned to you", 403);
             const month = req.query.month || c.local_parts().date.slice(0, 7);
             if (!c.is_month(month)) return bad(res, "month must be YYYY-MM");
             const user = await user_collection.findOne({ _id: new ObjectId(userId) }, { projection: { name: 1, email: 1, designation: 1, image: 1, phone: 1, timestamp: 1 } });
@@ -392,8 +423,9 @@ const all_leaves = async (req, res, next) => {
       try {
             const { status } = req.query;
             const filter = ["pending", "approved", "rejected"].includes(status) ? { status } : {};
-            const [rows, users] = await Promise.all([att_leaves_collection.find(filter).sort({ createdAt: -1 }).toArray(), staff()]);
+            let [rows, users] = await Promise.all([att_leaves_collection.find(filter).sort({ createdAt: -1 }).toArray(), staff(req)]);
             const name = new Map(users.map((u) => [String(u._id), u]));
+            if (req.team_ids) rows = rows.filter((l) => req.team_ids.has(l.userId));
             ok(res, "Leaves", rows.map((l) => ({ ...l, name: name.get(l.userId)?.name || "Unknown", email: name.get(l.userId)?.email })));
       } catch (e) { next(e); }
 };
@@ -417,4 +449,8 @@ const decide_leave = async (req, res, next) => {
       } catch (e) { next(e); }
 };
 
-module.exports = { balance, get_policy, put_policy, payroll, today, check_in, check_out, my_month, request_leave, my_leaves, cancel_leave, daily, monthly, employee, correct_record, delete_record, all_leaves, decide_leave };
+const team_size = async (req, res, next) => {
+      try { ok(res, "Team size", { count: (await reports_of(req.user._id)).size }); } catch (e) { next(e); }
+};
+
+module.exports = { team_size, team_or_admin, load_policy, holiday_set, balance, get_policy, put_policy, payroll, today, check_in, check_out, my_month, request_leave, my_leaves, cancel_leave, daily, monthly, employee, correct_record, delete_record, all_leaves, decide_leave };

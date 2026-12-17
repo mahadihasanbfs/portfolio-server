@@ -2,31 +2,41 @@
   "name": "bright_future_soft_server",
   "version": "1.0.0",
   "description": "",
-  "engines": {"node": "26.x"},
+  "engines": {
+    "node": "26.x"
+  },
   "main": "index.js",
- "scripts": {
-  "start": "node index.js",
-  "test": "echo \"Error: no test specified\" && exit 1"
-},
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test Modules/*.test.js"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "axios": "^1.13.5",
-    "bcrypt": "^5.1.1",
+    "baileys": "^7.2.3",
+    "bcrypt": "^6.0.0",
     "body-parser": "^1.20.2",
     "cloudinary": "^2.9.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "express-rate-limit": "^8.7.5",
+    "firebase-admin": "^14.7.0",
+    "helmet": "^8.3.0",
     "ical-generator": "^9.0.0",
     "joi": "^17.13.3",
     "jsonwebtoken": "^9.0.2",
     "mongodb": "^6.6.1",
     "multer": "^1.4.5-lts.1",
-    "nodemailer": "^6.9.14",
+    "node-fetch": "^2.7.0",
+    "nodemailer": "^10.6.4",
     "path": "^0.12.7",
-    "sharp": "^0.33.4",
-    "sib-api-v3-sdk": "^8.5.0"
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
+    "sib-api-v3-sdk": "^8.5.0",
+    "web-push": "^4.0.0"
   }
 }

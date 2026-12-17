@@ -4,6 +4,8 @@ const app = express();
 const path = require('path');
 const port = 5010;
 const cors = require('cors');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 
 
 const blogRouter = require('./Routers/blog_router');
@@ -28,14 +30,17 @@ const employee_router = require('./Routers/employee_router');
 const access_router = require('./Routers/access_router');
 const sales_router = require('./Routers/sales_router');
 const discord_router = require('./Routers/discord_router');
+const whatsapp_router = require('./Routers/whatsapp_router');
+const social_router = require('./Routers/social_router');
+const push_router = require('./Routers/push_router');
 const discord = require('./Modules/discord_module');
 const docs_auth = require('./Middleware/docs_auth');
 
 const allowedOrigins = [
   "https://brightfuturesoft.com",
   "https://www.brightfuturesoft.com",
-  "http://localhost:5173",
-  "http://localhost:5010",
+  // Local development only: never trusted on the deployed server.
+  ...(process.env.VERCEL || process.env.NODE_ENV === 'production' ? [] : ["http://localhost:5173", "http://localhost:5010"]),
   // Android and iOS app (Capacitor WebView origins)
   "https://localhost",
   "capacitor://localhost",
@@ -55,13 +60,22 @@ const corsOptions = (req, callback) => {
     allowedHeaders: ["Content-Type", "Authorization", "author"]
   });
 };
+app.set('trust proxy', 1); // Vercel / reverse proxy: rate limits must see the real client IP
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, contentSecurityPolicy: false }));
 app.use(cors(corsOptions));
 
-app.options("*", cors());
+app.options("*", cors(corsOptions));
+
+// Abuse limits. Sign-in/sign-up/password flows are the strictest; public forms and uploads next; the rest is a generous per-IP ceiling.
+const limit = (windowMs, max, message) => rateLimit({ windowMs, max, standardHeaders: true, legacyHeaders: false, message: { success: false, message } });
+app.use('/api/v1/auth', limit(15 * 60 * 1000, 30, 'Too many attempts. Try again in 15 minutes.'));
+app.use(['/api/v1/contact/add-contact', '/api/v1/subscriber/add-subscriber', '/api/v1/job-post/apply-job', '/api/v1/appointment/book'], (req, res, next) => (req.method === 'POST' ? limit(60 * 60 * 1000, 20, 'Too many submissions. Try again later.')(req, res, next) : next()));
+app.use('/api/v1/image/upload-image', limit(60 * 60 * 1000, 30, 'Too many uploads. Try again later.'));
+app.use('/api/', limit(60 * 1000, 600, 'Too many requests. Slow down.'));
 
 
 // Mail with attachments is base64 in JSON: raise the limit for this route only (must come before the global parser).
-app.use('/api/v1/mail/gmail', express.json({ limit: '30mb' }));
+app.use('/api/v1/mail/gmail', express.json({ limit: '42mb' }));
 // Blog posts carry long HTML (and inline base64 images from the editor): the 100kb default rejects them.
 app.use('/api/v1/blog', express.json({ limit: '50mb' }));
 app.use(express.json());
@@ -102,6 +116,9 @@ app.use('/api/v1/employees', employee_router);
 app.use('/api/v1/access', access_router);
 app.use('/api/v1/sales', sales_router);
 app.use('/api/v1/discord', discord_router);
+app.use('/api/v1/push', push_router);
+app.use('/api/v1/whatsapp', whatsapp_router);
+app.use('/api/v1/social', social_router);
 app.use('/api/v2/image', imageRouter2);
 
 
@@ -138,6 +155,9 @@ app.use((err, req, res, next) => {
 // On a normal server, check every minute whether today's Discord report is due. On Vercel the cron route does this instead.
 if (!process.env.VERCEL) {
   setInterval(() => { discord.tick(); }, 60 * 1000);
+  // Scheduled social posts. On Vercel, call /api/v1/social/cron every minute from a scheduler instead.
+  setInterval(() => { require('./Modules/gmail_module').run_due().catch(e => console.error('Scheduled mail run failed:', e.message)); }, 60 * 1000);
+  setInterval(() => { require('./Modules/social_module').run_due().catch(e => console.error('Scheduled post run failed:', e.message)); }, 60 * 1000);
   // Appointment reminder emails (24h and 1h before). On Vercel, call /api/v1/appointment/reminders/run from a scheduler instead.
   setInterval(() => { require('./Modules/appointment_module').run_reminders().catch(e => console.error('Reminder run failed:', e.message)); }, 60 * 1000);
 }

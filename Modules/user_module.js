@@ -5,6 +5,7 @@ const nodemailer = require('nodemailer');
 const { user_collection } = require('../Collection/all_collection');
 const { ObjectId } = require('mongodb');
 const { ADMIN_DESIGNATIONS } = require('../Middleware/access');
+const { JWT_SECRET } = require('../Middleware/admin_only');
 
 const forbidden = (res, message) => res.status(403).send({ success: false, message, request_time: new Date().getTime() });
 const is_admin = (u) => Boolean(u) && ADMIN_DESIGNATIONS.includes(u.designation);
@@ -126,7 +127,7 @@ const sign_in = async (req, res, next) => {
 
             // express 30 days
 
-            const token = jwt.sign({ userId: user._id, email: user.email }, 'your_jwt_secret_key', {
+            const token = jwt.sign({ userId: user._id, email: user.email }, JWT_SECRET, {
                   expiresIn: '30d'
             });
 
@@ -150,11 +151,12 @@ const sign_in = async (req, res, next) => {
             next(error);
       }
 };
+require('dotenv').config();
 let transporter = nodemailer.createTransport({
       service: 'gmail',
       auth: {
-            user: 'brightfuturesoft@gmail.com',
-            pass: 'bwtsggbfpdguuhjk' // or 'your-app-password'
+            user: process.env.GMAIL_USER || 'brightfuturesoft@gmail.com',
+            pass: (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '')
       }
 });
 
@@ -233,7 +235,7 @@ const forget_password = async (req, res, next) => {
                   });
             }
 
-            const resetToken = jwt.sign({ email: user.email }, 'your_jwt_secret_key', { expiresIn: '1h' });
+            const resetToken = jwt.sign({ email: user.email }, JWT_SECRET, { expiresIn: '1h' });
             const resetLink = `https://www.brightfuturesoft.com/reset-password?token=${resetToken}`;
 
             const mailOptions = {
@@ -269,7 +271,7 @@ const reset_password = async (req, res, next) => {
       }
 
       try {
-            const decoded = jwt.verify(token, 'your_jwt_secret_key');
+            const decoded = jwt.verify(token, JWT_SECRET);
             const { email } = decoded;
 
             const user = await user_collection.findOne({ email });

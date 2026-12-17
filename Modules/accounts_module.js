@@ -8,6 +8,10 @@ const {
       acc_counters_collection,
       user_collection,
 } = require("../Collection/all_collection");
+const att = require("./attendance_module");
+const pay = require("./payroll_calc");
+const ac = require("./attendance_calc");
+const { att_records_collection, att_leaves_collection } = require("../Collection/all_collection");
 const { round2, round_rate, rate_of, BASE_CURRENCY, CURRENCIES, calc_invoice, calc_payslip, check_payment, aging } = require("./accounts_calc");
 
 const ok = (res, message, data) =>
@@ -324,20 +328,66 @@ const profile_earnings = (p) => [
       ...(p.allowances || []).map((a) => ({ kind: a.kind || "allowance", label: a.label, amount: a.amount })),
 ];
 
+// Starting deductions/bonus for a payslip, worked out from attendance (absent, unpaid leave, late, weekend work).
+// Accounts or management can edit or remove any line afterwards with update_payslip.
+const attendance_lines = (profile, month, ctx, id) => {
+      const r = pay.payroll({
+            salary: profile.basic, month, records: ctx.recBy.get(id) || [], leaves: ctx.leaveBy.get(id) || [], holidays: ctx.holidays, today: ctx.today,
+            offDayBonusPercent: ctx.policy.offDayBonusPercent, lateDaysPerDeduction: ctx.policy.lateDaysPerDeduction,
+      });
+      const deductions = [];
+      if (r.absent) deductions.push({ label: `Absent (${r.absent} day${r.absent > 1 ? "s" : ""})`, amount: round2(r.absent * r.daily), auto: true });
+      if (r.unpaidLeave) deductions.push({ label: `Unpaid leave (${r.unpaidLeave} day${r.unpaidLeave > 1 ? "s" : ""})`, amount: round2(r.unpaidLeave * r.daily), auto: true });
+      if (r.lateCharged) deductions.push({ label: `Late (${r.lateDays} late arrivals, ${r.lateCharged} day${r.lateCharged > 1 ? "s" : ""})`, amount: round2(r.lateCharged * r.daily), auto: true });
+      const earnings = r.bonus ? [{ kind: "bonus", label: `Weekend/holiday work (${r.offDaysWorked} day${r.offDaysWorked > 1 ? "s" : ""})`, amount: r.bonus, auto: true }] : [];
+      const workedMinutes = (ctx.recBy.get(id) || []).reduce((n, x) => n + ac.total_minutes(ac.sessions_of(x)), 0);
+      return { deductions, earnings, attendance: { absentDays: r.absent, unpaidLeaveDays: r.unpaidLeave, lateDays: r.lateDays, offDaysWorked: r.offDaysWorked, workedMinutes } };
+};
+
+const attendance_context = async (month) => {
+      const policy = await att.load_policy();
+      const last = ac.month_days(month).pop();
+      const [records, leaves] = await Promise.all([
+            att_records_collection.find({ date: { $regex: `^${month}-` } }).toArray(),
+            att_leaves_collection.find({ status: "approved", from: { $lte: last }, to: { $gte: `${month}-01` } }).toArray(),
+      ]);
+      const group = (rows) => rows.reduce((m, x) => m.set(x.userId, [...(m.get(x.userId) || []), x]), new Map());
+      return { policy, holidays: att.holiday_set(policy), today: ac.local_parts().date, recBy: group(records), leaveBy: group(leaves) };
+};
+
 // Creates the month's payslip for every employee that has a pay profile and none yet.
 const generate_payslips = async (req, res, next) => {
       try {
-            const { month } = req.body;
+            const { month, recalculate } = req.body;
             if (!MONTH_RE.test(month || "")) return bad(res, "Month must be YYYY-MM");
             await ensure_payslip_index();
 
             const [users, profiles, existing] = await Promise.all([
                   user_collection.find({}, { projection: { name: 1, email: 1, designation: 1 } }).toArray(),
                   acc_salary_profiles_collection.find().toArray(),
-                  acc_payslips_collection.find({ month }, { projection: { employeeId: 1 } }).toArray(),
+                  acc_payslips_collection.find({ month }).toArray(),
             ]);
+            const ctx = await attendance_context(month);
             const profileOf = new Map(profiles.map((p) => [p.employeeId, p]));
             const have = new Set(existing.map((s) => s.employeeId));
+
+            // Recalculate: refresh only the auto attendance lines of unpaid payslips; manual lines stay.
+            let updated = 0;
+            if (recalculate) {
+                  for (const slip of existing) {
+                        const profile = profileOf.get(slip.employeeId);
+                        if (slip.payments?.length || !profile || !(Number(profile.basic) > 0)) continue;
+                        const a = attendance_lines(profile, month, ctx, slip.employeeId);
+                        const set = {
+                              earnings: [...(slip.earnings || []).filter((e) => !e.auto), ...a.earnings],
+                              deductions: [...(slip.deductions || []).filter((d) => !d.auto), ...a.deductions],
+                              attendance: a.attendance,
+                              absentDays: a.attendance.absentDays,
+                        };
+                        await acc_payslips_collection.updateOne({ _id: slip._id }, { $set: set });
+                        updated++;
+                  }
+            }
 
             let created = 0;
             let skipped = 0;
@@ -350,12 +400,15 @@ const generate_payslips = async (req, res, next) => {
                         missingProfile.push({ _id: id, name: u.name, designation: u.designation });
                         continue;
                   }
+                  const a = attendance_lines(profile, month, ctx, id);
                   const doc = {
                         employeeId: id,
                         month,
                         employee: { name: u.name, email: u.email, designation: u.designation },
-                        earnings: profile_earnings(profile),
-                        deductions: [],
+                        earnings: [...profile_earnings(profile), ...a.earnings],
+                        deductions: a.deductions,
+                        attendance: a.attendance,
+                        absentDays: a.attendance.absentDays,
                         payments: [],
                         generated: true,
                         createdAt: new Date().toISOString(),
@@ -369,7 +422,7 @@ const generate_payslips = async (req, res, next) => {
                         skipped++;
                   }
             }
-            ok(res, created ? `${created} payslip(s) generated` : "Nothing new to generate", { created, skipped, missingProfile });
+            ok(res, created ? `${created} payslip(s) generated` : "Nothing new to generate", { created, updated, skipped, missingProfile });
       } catch (e) { next(e); }
 };
 

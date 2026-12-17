@@ -77,10 +77,15 @@ const delete_contact = async (req, res, next) => {
 
 const update_contact = async (req, res, next) => {
       const id = req.query.contact_id;
-      const body = req.body;
+      // Only what the dashboard may change; anything else in the request is ignored.
+      const changes = {};
+      const { status, note } = req.body || {};
+      if (["pending", "in_progress", "contacted", "closed", "junk"].includes(status)) changes.status = status;
+      if (typeof note === "string") changes.note = note.slice(0, 2000);
+      if (!Object.keys(changes).length) return res.status(400).send({ success: false, message: 'Nothing to update', request_time: new Date().getTime() });
       try {
-            const result = await contact_collection.updateOne({ _id: new ObjectId(id) }, { $set: { ...body } });
-            if (result.modifiedCount === 1) {
+            const result = await contact_collection.updateOne({ _id: new ObjectId(id) }, { $set: changes });
+            if (result.matchedCount === 1) {
                   res.send({
                         success: true,
                         message: 'Contact updated successfully',

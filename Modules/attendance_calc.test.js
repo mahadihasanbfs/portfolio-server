@@ -7,9 +7,9 @@ test('local_parts uses UTC+6', () => {
       assert.deepStrictEqual(c.local_parts('2026-10-30T04:00:00Z'), { date: '2026-10-30', minutes: 600 });
 });
 
-test('weekend is Friday and Saturday', () => {
+test('weekend is Friday only', () => {
       assert.ok(c.is_weekend('2026-10-30')); // Friday
-      assert.ok(c.is_weekend('2026-10-31')); // Saturday
+      assert.ok(!c.is_weekend('2026-10-31')); // Saturday is a working day
       assert.ok(!c.is_weekend('2026-11-01')); // Sunday
 });
 

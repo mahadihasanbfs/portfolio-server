@@ -9,7 +9,7 @@ const { add_issue, get_issue_by_id, get_issues, delete_issue, update_issue, get_
 //     update_issue,
 //     get_issues
 
-router.get('/get-issue-by-id', get_issue_by_id)
+router.get('/get-issue-by-id', authenticate, get_issue_by_id)
 router.get('/get-issue', authenticate, get_issue_by_user)
 router.post('/add-issue', authenticate, add_issue)
 router.delete('/delete-issue', authenticate, delete_issue)

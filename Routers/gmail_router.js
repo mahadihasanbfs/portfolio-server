@@ -6,9 +6,13 @@ const g = require("../Modules/gmail_module");
 // Google redirects the browser here, so it cannot carry our Authorization header (identity comes from `state`).
 router.get("/callback", g.callback);
 
+router.get("/cron", g.cron); // secured by CRON_SECRET
+
 // Every signed-in employee links and reads only their own mailbox.
 router.use(authenticate);
 router.get("/status", g.status);
+router.post("/drive/upload", g.drive_upload);
+router.post("/drive/share", g.drive_share);
 router.get("/auth-url", g.auth_url);
 router.delete("/disconnect", g.disconnect);
 
@@ -23,6 +27,8 @@ router.get("/messages", g.list_messages);
 router.get("/messages/:id", g.get_message);
 router.get("/messages/:id/attachments/:attId", g.get_attachment);
 router.post("/messages", g.send_message);
+router.get("/scheduled", g.list_scheduled);
+router.delete("/scheduled/:id", g.cancel_scheduled);
 router.put("/messages/:id", g.modify_message);
 router.delete("/messages/:id", g.trash_message);
 

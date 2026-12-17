@@ -49,7 +49,9 @@ const apply_job_post = async (req, res, next) => {
 const get_job_apply_by_query = async (req, res, next) => {
       const query = req.query;
       try {
-            const results = await job_collection.find(query).toArray();
+            // Only plain string filters (e.g. job_post_id=...): objects like job_post_id[$ne]=x would be Mongo operators.
+            const filter = Object.fromEntries(Object.entries(query).filter(([, v]) => typeof v === 'string'));
+            const results = await job_collection.find(filter).toArray();
             res.send({
                   success: true,
                   message: 'Applications fetched successfully',

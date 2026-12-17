@@ -1,3 +1,4 @@
+require("dotenv").config();
 const { ObjectId, GridFSBucket } = require("mongodb");
 const sharp = require('sharp');
 const { images_collection, image_collection } = require("../Collection/all_collection");
@@ -24,9 +25,9 @@ const cloudinary = require("cloudinary").v2;
 
 
 cloudinary.config({
-      cloud_name: "dvtk0c7dt",
-      api_key: "869354155797583",
-      api_secret: "o1I1W1vZrNDaC29TX-0awMMPnzk",
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+      api_key: process.env.CLOUDINARY_API_KEY,
+      api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
 

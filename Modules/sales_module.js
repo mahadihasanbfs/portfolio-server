@@ -11,9 +11,12 @@ const OPEN = STAGES.filter((s) => s !== "won" && s !== "lost");
 const SOURCES = ["walk-in", "referral", "website", "phone", "event", "social", "other"];
 
 const uid = (req) => String(req.user._id);
-// Salespeople see their own leads; anyone with every page (CEO, manager, Admin role) sees all.
-const sees_all = (req) => Boolean(req.access?.permissions?.includes("*"));
-const scope = (req) => (sees_all(req) ? {} : { ownerId: uid(req) });
+// Everyone with the Software Sales page sees every lead and visit (the routes already require that page).
+// Only the lead owner, or anyone with every page (CEO, manager, Admin role), may change or reassign a lead.
+const sees_all = () => true;
+const is_admin = (req) => Boolean(req.access?.permissions?.includes("*"));
+const scope = () => ({});
+const write_scope = (req) => (is_admin(req) ? {} : { ownerId: uid(req) });
 const text = (v, max = 200) => String(v ?? "").trim().slice(0, max);
 const url = (v) => (/^https?:\/\/\S{3,1000}$/.test(String(v || "").trim()) ? String(v).trim() : "");
 
@@ -26,10 +29,10 @@ const ensure_index = async () => {
       indexed = true;
 };
 
-const find_lead = async (req, res) => {
+const find_lead = async (req, res, write = false) => {
       if (!ObjectId.isValid(req.params.id)) { bad(res, "Invalid id"); return null; }
-      const lead = await sales_leads_collection.findOne({ _id: new ObjectId(req.params.id), ...scope(req) });
-      if (!lead) { bad(res, "Lead not found", 404); return null; }
+      const lead = await sales_leads_collection.findOne({ _id: new ObjectId(req.params.id), ...(write ? write_scope(req) : {}) });
+      if (!lead) { bad(res, write ? "Lead not found, or it belongs to someone else" : "Lead not found", write ? 403 : 404); return null; }
       return lead;
 };
 
@@ -72,7 +75,7 @@ const create_lead = async (req, res, next) => {
             const doc = {
                   company: "", contactName: "", designation: "", phone: "", email: "", address: "", interest: "", notes: "", source: "other", value: 0, nextFollowUp: "", cardImage: "", lostReason: "",
                   ...set,
-                  ownerId: sees_all(req) && ObjectId.isValid(req.body?.ownerId) ? String(req.body.ownerId) : uid(req),
+                  ownerId: is_admin(req) && ObjectId.isValid(req.body?.ownerId) ? String(req.body.ownerId) : uid(req),
                   stage: "new",
                   history: [{ at: now, by: req.user.name || "", to: "new" }],
                   createdAt: now, updatedAt: now,
@@ -96,7 +99,7 @@ const get_lead = async (req, res, next) => {
 
 const update_lead = async (req, res, next) => {
       try {
-            const lead = await find_lead(req, res); if (!lead) return;
+            const lead = await find_lead(req, res, true); if (!lead) return;
             const set = lead_fields(req.body || {});
             const push = {};
             const now = new Date().toISOString();
@@ -107,7 +110,7 @@ const update_lead = async (req, res, next) => {
                   if (set.stage === "won") set.wonAt = now;
                   push.history = { at: now, by: req.user.name || "", from: lead.stage, to: set.stage };
             }
-            if (sees_all(req) && req.body?.ownerId !== undefined) {
+            if (is_admin(req) && req.body?.ownerId !== undefined) {
                   if (!ObjectId.isValid(req.body.ownerId) || !(await user_collection.findOne({ _id: new ObjectId(req.body.ownerId) }))) return bad(res, "Unknown owner");
                   set.ownerId = String(req.body.ownerId);
             }
@@ -122,7 +125,7 @@ const update_lead = async (req, res, next) => {
 
 const delete_lead = async (req, res, next) => {
       try {
-            const lead = await find_lead(req, res); if (!lead) return;
+            const lead = await find_lead(req, res, true); if (!lead) return;
             await sales_visits_collection.deleteMany({ leadId: String(lead._id) });
             await sales_leads_collection.deleteOne({ _id: lead._id });
             ok(res, "Lead deleted");
@@ -161,7 +164,7 @@ const record_visit = async (req, lead, b) => {
 
 const add_visit = async (req, res, next) => {
       try {
-            const lead = await find_lead(req, res); if (!lead) return;
+            const lead = await find_lead(req, res, true); if (!lead) return;
             const out = await record_visit(req, lead, req.body || {});
             if (out.error) return bad(res, out.error);
             ok(res, "Visit saved", out.visit);
@@ -176,7 +179,7 @@ const quick_visit = async (req, res, next) => {
             let lead;
             if (b.leadId) {
                   if (!ObjectId.isValid(b.leadId)) return bad(res, "Invalid lead");
-                  lead = await sales_leads_collection.findOne({ _id: new ObjectId(b.leadId), ...scope(req) });
+                  lead = await sales_leads_collection.findOne({ _id: new ObjectId(b.leadId), ...write_scope(req) });
                   if (!lead) return bad(res, "Lead not found", 404);
             } else {
                   const set = lead_fields(b.newLead || {});
@@ -201,7 +204,7 @@ const delete_visit = async (req, res, next) => {
             if (!ObjectId.isValid(req.params.id)) return bad(res, "Invalid id");
             const visit = await sales_visits_collection.findOne({ _id: new ObjectId(req.params.id) });
             if (!visit) return bad(res, "Visit not found", 404);
-            if (!sees_all(req) && visit.userId !== uid(req)) return bad(res, "You can only delete your own visits", 403);
+            if (!is_admin(req) && visit.userId !== uid(req)) return bad(res, "You can only delete your own visits", 403);
             await sales_visits_collection.deleteOne({ _id: visit._id });
             ok(res, "Visit deleted");
       } catch (e) { next(e); }

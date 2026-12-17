@@ -76,6 +76,20 @@ const update = async (req, res, next) => {
                   if (same(target._id, req.user._id)) return bad(res, "You cannot change your own designation", 403);
                   if (target.designation === CEO && (await ceo_count()) <= 1) return bad(res, "There must be at least one Chief Executive Officer", 409);
             }
+            if (body.managerId !== undefined) {
+                  const mid = clean(body.managerId, 40);
+                  if (mid) {
+                        if (!ObjectId.isValid(mid) || !(await user_collection.findOne({ _id: new ObjectId(mid) }))) return bad(res, "Unknown manager");
+                        if (same(mid, target._id)) return bad(res, "An employee cannot report to themselves");
+                        // No loops: the chosen manager must not already sit under this employee.
+                        let up = await user_collection.findOne({ _id: new ObjectId(mid) }, { projection: { managerId: 1 } });
+                        for (let i = 0; up?.managerId && i < 50; i++) {
+                              if (same(up.managerId, target._id)) return bad(res, "That would create a reporting loop", 409);
+                              up = ObjectId.isValid(up.managerId) ? await user_collection.findOne({ _id: new ObjectId(up.managerId) }, { projection: { managerId: 1 } }) : null;
+                        }
+                  }
+                  set.managerId = mid;
+            }
             if (!Object.keys(set).length) return bad(res, "Nothing to update");
 
             await user_collection.updateOne({ _id: target._id }, { $set: set });

@@ -5,7 +5,7 @@ const fetch = require("node-fetch");
 
 const OFFICE = {
       name: "Bright Future Soft Office",
-      address: "Shewrapara, Mirpur, Dhaka, Bangladesh", // same address as the site's structured data
+      address: "Dhaka, Bangladesh", // same address as the site's structured data
 };
 
 // Only real map providers over https. Anything else is rejected so the emails never carry an arbitrary link.

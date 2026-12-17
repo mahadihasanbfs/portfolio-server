@@ -12,7 +12,7 @@ router.delete('/delete-job', authenticate, delete_job_post)
 router.put('/update-job', authenticate, update_job_post)
 
 router.post('/apply-job', apply_job_post)
-router.get('/get-job-apply', get_job_apply_by_query)
+router.get('/get-job-apply', authenticate, get_job_apply_by_query)
 router.delete('/delete-job-apply', authenticate, delete_job_apply)
 router.put('/update-job-apply', authenticate, update_job_apply)
 
