@@ -1,6 +1,7 @@
 const { ObjectId } = require("mongodb");
 const { task_collection, user_collection } = require("../Collection/all_collection");
 const { effective } = require("../Middleware/access");
+const push = require("./push_module");
 
 // Board columns (keep in step with the frontend).
 const COLUMN_LABELS = { backlog: "Backlog", ready: "Ready", in_progress: "In Progress", in_review: "In Review", done: "Done" };
@@ -108,6 +109,7 @@ const add_new_task = async (req, res, next) => {
                   history: [{ id: new ObjectId().toString(), at: now, by: creator, field: "created", from: null, to: COLUMN_LABELS[column] }],
             };
             const result = await task_collection.insertOne(doc);
+            await push.notify_people(doc.assignees, { title: `New task: ${title}`, body: `Assigned by ${creator.name}`, url: "/dashboard/your-task" }, creator.id);
             res.send({ success: true, message: "Task added successfully", request_time: now, data: { ...doc, _id: result.insertedId } });
       } catch (error) {
             next(error);
@@ -176,6 +178,10 @@ const update_task = async (req, res, next) => {
             const update = { $set };
             if (entries.length) update.$push = { history: { $each: entries } };
             await task_collection.updateOne({ _id: task._id }, update);
+            if ($set.assignees) {
+                  const added = $set.assignees.filter((a) => !(task.assignees || []).map(String).includes(a));
+                  await push.notify_people(added, { title: `Task assigned: ${$set.title || task.title}`, body: `By ${by.name}`, url: "/dashboard/your-task" }, by.id);
+            }
             const fresh = await task_collection.findOne({ _id: task._id });
             res.send({ success: true, message: "Task updated successfully", request_time: now, data: with_perms(fresh, req) });
       } catch (error) {
@@ -193,6 +199,7 @@ const add_comment = async (req, res, next) => {
             if (!text) return fail(res, 400, "Write a comment first");
             const comment = { id: new ObjectId().toString(), text, by: me(req), at: Date.now() };
             await task_collection.updateOne({ _id: task._id }, { $push: { comment } });
+            await push.notify_people([...(task.assignees || []), task.created_by?.id], { title: `New comment: ${task.title}`, body: `${comment.by.name}: ${text}`, url: "/dashboard/your-task" }, comment.by.id);
             res.send({ success: true, message: "Comment added", request_time: Date.now(), data: comment });
       } catch (error) {
             next(error);

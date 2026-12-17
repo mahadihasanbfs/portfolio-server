@@ -1,5 +1,6 @@
 const { job_collection, job_application_collection } = require("../Collection/all_collection");
 const { ObjectId } = require("mongodb");
+const push = require("./push_module");
 
 const APPLY_FIELDS = [
       "full_name", "email_address", "phone_number", "resume", "salary_expectation",
@@ -35,6 +36,7 @@ const apply_job_post = async (req, res, next) => {
             application.timestamp = new Date().getTime();
 
             const result = await job_collection.insertOne(application);
+            await push.notify_page("/dashboard/job-management", { title: "New job application", body: String(application.name || application.full_name || application.email || "Open to review"), url: "/dashboard/job-management/apply_list" });
             res.send({
                   success: true,
                   message: 'Your application submitted successfully',

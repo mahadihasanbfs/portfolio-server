@@ -1,5 +1,6 @@
 const { ObjectId } = require("mongodb");
 const { client_meeting_collection } = require("../Collection/all_collection");
+const push = require("./push_module");
 
 const get_client_meeting = async (req, res, next) => {
       try {
@@ -21,6 +22,7 @@ const add_client_meeting = async (req, res, next) => {
       body.timestamp = new Date().getTime();
       try {
             const result = await client_meeting_collection.insertOne(body);
+            await push.notify_page("/dashboard/client_meetings", { title: "New client meeting", body: String(body.meeting_title || body.title || body.client_name || body.name || "Open to see the details"), url: "/dashboard/client-meeting/details" }, req.user?._id);
             res.send({
                   success: true,
                   message: 'Meeting added successfully',

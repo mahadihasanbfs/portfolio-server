@@ -2,6 +2,7 @@ const Joi = require("joi");
 const { notice_collection, user_collection } = require("../Collection/all_collection");
 const { ObjectId } = require("mongodb");
 const { ADMIN_DESIGNATIONS } = require("../Middleware/access");
+const push = require("./push_module");
 
 // A notice is written (by the CEO or a manager), then APPROVED BY THE CEO before anyone else can see it.
 // The approver's name and the approval time are saved with the notice and printed on the company pad.
@@ -47,6 +48,13 @@ const add_new_notice = async (req, res, next) => {
             doc.status = "pending";
         }
         const result = await notice_collection.insertOne(doc);
+        const url = `/dashboard/notice/${result.insertedId}`;
+        if (doc.status === "pending") {
+            const ceos = await user_collection.find({ designation: CEO }).toArray();
+            await push.notify(ceos.map((u) => String(u._id)), { title: "Notice waiting for approval", body: doc.subject, url });
+        } else {
+            await push.notify_all({ title: "New notice", body: doc.subject, url }, req.user._id);
+        }
         res.send({
             success: true,
             message: doc.status === "pending" ? "Notice sent to the CEO for approval" : "Notice published",
@@ -96,6 +104,7 @@ const approve_notice = async (req, res, next) => {
         if (!pending(notice)) return res.send({ success: true, message: "Notice is already approved", data: notice, request_time: Date.now() });
         const patch = { status: "approved", approved_by: { ...person(req.user), signature: req.user.signature || "" }, approved_at: Date.now() };
         await notice_collection.updateOne({ _id: notice._id }, { $set: patch });
+        await push.notify_all({ title: "New notice", body: notice.subject, url: `/dashboard/notice/${notice._id}` }, req.user._id);
         res.send({ success: true, message: "Notice approved", data: { ...notice, ...patch }, request_time: Date.now() });
     } catch (error) {
         next(error);

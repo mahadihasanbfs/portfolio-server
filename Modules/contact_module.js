@@ -1,6 +1,7 @@
 const { ObjectId } = require("mongodb");
 const { contact_collection } = require("../Collection/all_collection");
 const { reason_label } = require("./contact_reasons");
+const push = require("./push_module");
 
 const add_contact = async (req, res, next) => {
       const body = req.body || {};
@@ -34,6 +35,7 @@ const add_contact = async (req, res, next) => {
                   reason_label: label,
             };
             const result = await contact_collection.insertOne(doc);
+            await push.notify_page("/dashboard/contact-management", { title: `New contact: ${doc.full_name}`, body: `${label} · ${doc.message}`, url: "/dashboard/contact-management" });
 
             res.send({
                   success: true,

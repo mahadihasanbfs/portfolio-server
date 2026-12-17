@@ -1,6 +1,7 @@
 const { ObjectId } = require("mongodb");
 const { issue_collection, user_collection } = require("../Collection/all_collection");
 const Joi = require('joi');
+const push = require("./push_module");
 
 const add_issue = async (req, res, next) => {
     const body = req.body;
@@ -38,6 +39,7 @@ const add_issue = async (req, res, next) => {
             value.issue_number = nextIssueNumber;
 
             const result = await issue_collection.insertOne(value);
+            await push.notify_page("/dashboard/issue-submit", { title: `New issue #${value.issue_number}`, body: String(value.title || value.issue_title || "Open to see the details"), url: "/dashboard/issue-submit" }, req.user?._id);
             res.send({
                 success: true,
                 message: 'Issue Upload Successful',

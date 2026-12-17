@@ -2,6 +2,7 @@
 const webpush = require("web-push");
 const crypto = require("crypto");
 const { ObjectId } = require("mongodb");
+const { effective, can } = require("../Middleware/access");
 const { push_devices_collection: devices, push_messages_collection: sent, user_collection } = require("../Collection/all_collection");
 
 const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
@@ -109,16 +110,73 @@ const send = async (req, res, next) => {
 };
 
 // Automatic alerts (a new meeting). Saved with the announcements so the Android app collects them too.
+// Never throws: a failed alert must not fail the booking, task or message that caused it.
 const notify = async (userIds, { title, body, url }) => {
+      try {
+      userIds = [...new Set(userIds.map(String))];
       if (!userIds.length) return;
       const message = { title: String(title).slice(0, 80), body: String(body).slice(0, 500), url };
       const list = await devices.find({ userId: { $in: userIds } }).toArray();
       const results = await Promise.all(list.map((d) => deliver(d, message)));
       await sent.insertOne({ ...message, system: true, recipients: userIds.length, devices: list.length, delivered: results.filter(Boolean).length, targets: userIds, by: "System", at: new Date() });
+      } catch (e) { console.error("Notification failed:", e.message); }
+};
+
+const active_users = () => user_collection.find({ active: { $ne: false } }).toArray();
+const without = (ids, except) => ids.filter((id) => id !== String(except || ""));
+
+// Everyone who may open that dashboard page.
+const notify_page = async (page, message, except) => {
+      try {
+            const users = await active_users();
+            const allowed = await Promise.all(users.map(async (u) => can((await effective(u)).permissions, page)));
+            await notify(without(users.filter((u, i) => allowed[i]).map((u) => String(u._id)), except), message);
+      } catch (e) { console.error("Notification failed:", e.message); }
+};
+
+// People named by id, email or username (older tasks used all three).
+const notify_people = async (names, message, except) => {
+      try {
+            const wanted = new Set((names || []).filter(Boolean).map(String));
+            const users = (await active_users()).filter((u) => [String(u._id), u.email, u.username].some((v) => v && wanted.has(String(v))));
+            await notify(without(users.map((u) => String(u._id)), except), message);
+      } catch (e) { console.error("Notification failed:", e.message); }
+};
+
+const notify_all = async (message, except) => {
+      try { await notify(without((await active_users()).map((u) => String(u._id)), except), message); }
+      catch (e) { console.error("Notification failed:", e.message); }
+};
+
+// The signed-in person's own notification list.
+const mine = async (req, res, next) => {
+      try {
+            const me = String(req.user._id);
+            const [list, unread] = await Promise.all([
+                  sent.find({ targets: me }).sort({ at: -1 }).limit(50).toArray(),
+                  sent.countDocuments({ targets: me, readBy: { $ne: me } }),
+            ]);
+            ok(res, { unread, items: list.map((m) => ({ id: String(m._id), title: m.title, body: m.body, url: m.url, at: m.at, read: Boolean(m.readBy?.includes(me)) })) });
+      } catch (e) { next(e); }
+};
+
+// Marks one (id), everything pointing at a page (url), or all as read, for this person only.
+const read = async (req, res, next) => {
+      try {
+            const me = String(req.user._id);
+            const { id, url } = req.body || {};
+            const filter = { targets: me };
+            if (id !== undefined) {
+                  if (!ObjectId.isValid(id)) return bad(res, "Invalid id");
+                  filter._id = new ObjectId(id);
+            } else if (url !== undefined) filter.url = String(url);
+            await sent.updateMany(filter, { $addToSet: { readBy: me } });
+            ok(res, {});
+      } catch (e) { next(e); }
 };
 
 const history = async (req, res, next) => {
-      try { ok(res, await sent.find({ system: { $ne: true } }).sort({ at: -1 }).limit(30).toArray()); } catch (e) { next(e); }
+      try { ok(res, await sent.find({ system: { $ne: true } }, { projection: { readBy: 0 } }).sort({ at: -1 }).limit(30).toArray()); } catch (e) { next(e); }
 };
 
-module.exports = { inbox, config, register, unregister, ceo_only, people, send, history, notify };
+module.exports = { inbox, config, register, unregister, ceo_only, people, send, history, notify, notify_page, notify_people, notify_all, mine, read };

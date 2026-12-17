@@ -3,6 +3,7 @@ const { att_records_collection, att_leaves_collection, user_collection, hr_setti
 const c = require("./attendance_calc");
 const pay = require("./payroll_calc");
 const discord = require("./discord_module");
+const push = require("./push_module");
 const { authenticate } = require("../Middleware/admin_only");
 const { effective, can } = require("../Middleware/access");
 
@@ -179,6 +180,7 @@ const request_leave = async (req, res, next) => {
             const doc = { userId: uid(req), from, to, type, reason: String(reason).slice(0, 500), status: "pending", createdAt: new Date().toISOString() };
             const r = await att_leaves_collection.insertOne(doc);
             await discord.notify_leave_requested(req.user, doc);
+            await push.notify_page("/dashboard/attendance-management", { title: `Leave request: ${req.user.name || "Employee"}`, body: `${type} · ${from} to ${to}`, url: "/dashboard/attendance-management" }, req.user._id);
             ok(res, "Leave requested", { ...doc, _id: r.insertedId });
       } catch (e) { next(e); }
 };
@@ -445,6 +447,7 @@ const decide_leave = async (req, res, next) => {
                   { $set: { status, decisionNote: String(note).trim().slice(0, 300), decidedBy: uid(req), decidedByName: req.user.name || "", decidedAt: new Date().toISOString() } }
             );
             await discord.notify_leave_decided(leave.userId, (await user_collection.findOne({ _id: new ObjectId(leave.userId) }, { projection: { name: 1 } }))?.name || "Someone", leave, status, String(note).trim(), req.user.name || "an admin");
+            await push.notify([leave.userId], { title: `Leave ${status}`, body: `${leave.type} · ${leave.from} to ${leave.to}`, url: "/dashboard/attendance" });
             ok(res, `Leave ${status}`);
       } catch (e) { next(e); }
 };

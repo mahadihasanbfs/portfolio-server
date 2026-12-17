@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const push = require("./push_module");
 const { ObjectId } = require("mongodb");
 const { appointment_collection, meeting_collection } = require("../Collection/all_collection");
 const { ALL_CLOSED, WEEKEND_DAYS, BLOCKED_WINDOWS } = require("./holidays");
@@ -301,6 +302,7 @@ const book_appointment = async (req, res, next) => {
                   await attach_meet(doc);
                   doc.email_sent = await mail.confirmation(doc).catch(() => false);
                   await appointment_collection.updateOne({ _id: doc._id }, { $set: { email_sent: doc.email_sent } });
+                  await push.notify_page("/dashboard/client_meetings", { title: `New appointment: ${doc.name}`, body: `${doc.type_name} · ${doc.date} ${doc.time}`, url: "/dashboard/client_meetings" });
                   const { slot_keys, ...data } = doc; // cancel_token goes back once, to the booker
                   res.send({ success: true, message: "Appointment booked", data: { ...data, prep: prep_for(doc) }, request_time: Date.now() });
             } catch (err) {
@@ -333,6 +335,7 @@ const reschedule_with_token = async (req, res, next) => {
             if (too_late(a)) return res.status(403).send({ success: false, message: `Changes close ${MIN_NOTICE_HOURS} hours before the meeting. Please contact us.` });
             const r = await reschedule_core(a, date, time);
             if (!r.doc) return res.status(r.status).send({ success: false, message: r.message });
+            await push.notify_page("/dashboard/client_meetings", { title: `Appointment moved: ${a.name}`, body: `New time ${date} ${time}`, url: "/dashboard/client_meetings" });
             res.send({ success: true, message: "Appointment rescheduled", data: public_view(r.doc), request_time: Date.now() });
       } catch (error) {
             next(error);
@@ -346,6 +349,7 @@ const cancel_with_token = async (req, res, next) => {
             if (!a || a.status !== "confirmed") return res.status(404).send({ success: false, message: "Booking not found or already cancelled" });
             if (too_late(a)) return res.status(403).send({ success: false, message: `Changes close ${MIN_NOTICE_HOURS} hours before the meeting. Please contact us.` });
             await cancel_core(a, "visitor");
+            await push.notify_page("/dashboard/client_meetings", { title: `Appointment cancelled: ${a.name}`, body: `${a.date} ${a.time}`, url: "/dashboard/client_meetings" });
             res.send({ success: true, message: "Appointment cancelled", request_time: Date.now() });
       } catch (error) {
             next(error);
