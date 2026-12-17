@@ -11,6 +11,10 @@ const MAX_PASSKEYS = 10;
 const LIVE_ORIGINS = ['https://brightfuturesoft.com', 'https://www.brightfuturesoft.com'];
 const LOCAL_ORIGINS = ['http://localhost:5173', 'http://localhost:5010'];
 
+// The Android app signs as its release certificate, not as a web address. The phone only allows this because
+// brightfuturesoft.com/.well-known/assetlinks.json names the app; the origin is inside the signed answer.
+const APP_SITE = { origin: 'android:apk-key-hash:Z4zzeaXYP9Rgq0NfFqoj0OwCOEreymgm0PRcaFKmZsA', rpID: 'brightfuturesoft.com' };
+
 // Which website is asking. A passkey belongs to one domain, and other sites are refused.
 const site_of = (origin, env = process.env) => {
       const allowed = env.VERCEL || env.NODE_ENV === 'production' ? LIVE_ORIGINS : [...LIVE_ORIGINS, ...LOCAL_ORIGINS];
@@ -20,7 +24,7 @@ const site_of = (origin, env = process.env) => {
 
 const http_error = (status, message) => Object.assign(new Error(message), { status });
 const need_site = (req) => {
-      const site = site_of(req.header('origin'));
+      const site = req.header('x-passkey-app') === 'android' ? APP_SITE : site_of(req.header('origin'));
       if (!site) throw http_error(400, 'Passkeys do not work on this address');
       return site;
 };
