@@ -74,6 +74,14 @@ app.use('/api/v1/image/upload-image', limit(60 * 60 * 1000, 30, 'Too many upload
 app.use('/api/', limit(60 * 1000, 600, 'Too many requests. Slow down.'));
 
 
+// Scheduled mail and social posts on Vercel (a normal server uses the timers at the bottom).
+if (process.env.VERCEL) {
+  app.use(require('./Middleware/run_due').run_due_on_request([
+    () => require('./Modules/gmail_module').run_due(),
+    () => require('./Modules/social_module').run_due(),
+  ]));
+}
+
 // Mail with attachments is base64 in JSON: raise the limit for this route only (must come before the global parser).
 app.use('/api/v1/mail/gmail', express.json({ limit: '42mb' }));
 // Blog posts carry long HTML (and inline base64 images from the editor): the 100kb default rejects them.
@@ -155,7 +163,7 @@ app.use((err, req, res, next) => {
 // On a normal server, check every minute whether today's Discord report is due. On Vercel the cron route does this instead.
 if (!process.env.VERCEL) {
   setInterval(() => { discord.tick(); }, 60 * 1000);
-  // Scheduled social posts. On Vercel, call /api/v1/social/cron every minute from a scheduler instead.
+  // Scheduled mail and social posts.
   setInterval(() => { require('./Modules/gmail_module').run_due().catch(e => console.error('Scheduled mail run failed:', e.message)); }, 60 * 1000);
   setInterval(() => { require('./Modules/social_module').run_due().catch(e => console.error('Scheduled post run failed:', e.message)); }, 60 * 1000);
   // Appointment reminder emails (24h and 1h before). On Vercel, call /api/v1/appointment/reminders/run from a scheduler instead.
