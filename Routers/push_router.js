@@ -3,6 +3,7 @@ const router = express.Router();
 const { authenticate } = require("../Middleware/admin_only");
 const p = require("../Modules/push_module");
 
+router.get("/inbox", p.inbox); // the Android service signs in with its own device token
 router.use(authenticate);
 router.get("/config", p.config);
 router.post("/devices", p.register);

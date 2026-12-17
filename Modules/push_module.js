@@ -1,19 +1,11 @@
-// Announcements the CEO pushes to staff: website (Web Push) and the Android app (Firebase Cloud Messaging).
+// Announcements the CEO pushes to staff. Website: Web Push. Android app: its own service asks /inbox (no Firebase).
 const webpush = require("web-push");
+const crypto = require("crypto");
 const { ObjectId } = require("mongodb");
 const { push_devices_collection: devices, push_messages_collection: sent, user_collection } = require("../Collection/all_collection");
 
-const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, FIREBASE_SERVICE_ACCOUNT: firebaseJson } = process.env;
+const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
 if (publicKey && privateKey) webpush.setVapidDetails("mailto:no-reply@brightfuturesoft.com", publicKey, privateKey);
-
-let fcm = null;
-if (firebaseJson) {
-      try {
-            const { initializeApp, cert } = require("firebase-admin/app");
-            const { getMessaging } = require("firebase-admin/messaging");
-            fcm = getMessaging(initializeApp({ credential: cert(JSON.parse(firebaseJson)) }, "push"));
-      } catch (e) { console.error("Firebase push is not set up:", e.message); }
-}
 
 const ok = (res, data) => res.send({ success: true, data });
 const bad = (res, message, status = 400) => res.status(status).send({ success: false, message });
@@ -28,9 +20,12 @@ const web_subscription = (s) => {
             return { endpoint: url.href, keys: { p256dh: String(s.keys.p256dh), auth: String(s.keys.auth) } };
       } catch { return null; }
 };
-const device_key = (body) => (body?.kind === "android" ? String(body.token || "") : web_subscription(body?.subscription || {})?.endpoint);
+// An app's secret token is kept only as a hash.
+const hash = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
+const APP_TOKEN = /^[0-9a-f]{64}$/;
+const device_key = (body) => (body?.kind === "android" ? APP_TOKEN.test(body.token || "") && hash(body.token) : web_subscription(body?.subscription || {})?.endpoint);
 
-const config = (req, res) => ok(res, { publicKey: publicKey || null, ceo: req.user.designation === CEO, phoneReady: Boolean(fcm) });
+const config = (req, res) => ok(res, { publicKey: publicKey || null, ceo: req.user.designation === CEO });
 
 const register = async (req, res, next) => {
       try {
@@ -39,7 +34,7 @@ const register = async (req, res, next) => {
             if (!key || key.length > 1000) return bad(res, "Invalid device");
             const subscription = kind === "web" ? web_subscription(req.body.subscription) : undefined;
             // One record per device: signing in as someone else moves the device to them.
-            await devices.updateOne({ key }, { $set: { key, kind, userId: String(req.user._id), ...(subscription ? { subscription } : {}), updatedAt: new Date() } }, { upsert: true });
+            await devices.updateOne({ key }, { $set: { key, kind, userId: String(req.user._id), ...(subscription ? { subscription } : {}), updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } }, { upsert: true });
             ok(res, {});
       } catch (e) { next(e); }
 };
@@ -66,21 +61,32 @@ const people = async (req, res, next) => {
 };
 
 const deliver = async (device, message) => {
+      // The app collects it from /inbox on its next check.
+      if (device.kind === "android") return true;
       try {
-            if (device.kind === "web") {
-                  if (!publicKey) return false;
-                  await webpush.sendNotification(device.subscription, JSON.stringify(message), { TTL: 24 * 3600 });
-            } else {
-                  if (!fcm) return false;
-                  await fcm.send({ token: device.key, notification: { title: message.title, body: message.body }, data: { url: message.url }, android: { priority: "high" } });
-            }
+            if (!publicKey) return false;
+            await webpush.sendNotification(device.subscription, JSON.stringify(message), { TTL: 24 * 3600 });
             return true;
       } catch (e) {
-            // The browser or app no longer exists: forget it.
-            if (e.statusCode === 404 || e.statusCode === 410 || e.code === "messaging/registration-token-not-registered") await devices.deleteOne({ _id: device._id });
+            // The browser no longer exists: forget it.
+            if (e.statusCode === 404 || e.statusCode === 410) await devices.deleteOne({ _id: device._id });
             else console.error("Push failed:", e.message);
             return false;
       }
+};
+
+// Called by the Android service with its device token: announcements for that person it has not shown yet.
+const inbox = async (req, res, next) => {
+      try {
+            const token = req.header("x-device-token") || "";
+            const device = APP_TOKEN.test(token) ? await devices.findOne({ key: hash(token) }) : null;
+            const user = device && (await user_collection.findOne({ _id: new ObjectId(device.userId) }, { projection: { active: 1 } }));
+            if (!user || user.active === false) return bad(res, "Sign in again", 401);
+            const asked = new Date(String(req.query.since || ""));
+            const since = asked > device.createdAt ? asked : device.createdAt;
+            const list = await sent.find({ at: { $gt: since }, targets: device.userId }).sort({ at: 1 }).limit(20).toArray();
+            ok(res, { messages: list.map((m) => ({ id: String(m._id), title: m.title, body: m.body, url: m.url, at: m.at.toISOString() })) });
+      } catch (e) { next(e); }
 };
 
 const send = async (req, res, next) => {
@@ -96,7 +102,7 @@ const send = async (req, res, next) => {
             const targets = active.map((u) => String(u._id)).filter((id) => !ids || ids.includes(id));
             const list = await devices.find({ userId: { $in: targets } }).toArray();
             const results = await Promise.all(list.map((d) => deliver(d, { title, body, url })));
-            const record = { title, body, url, everyone: !ids, recipients: targets.length, devices: list.length, delivered: results.filter(Boolean).length, by: req.user.name || req.user.email, at: new Date() };
+            const record = { title, body, url, everyone: !ids, recipients: targets.length, devices: list.length, delivered: results.filter(Boolean).length, targets, by: req.user.name || req.user.email, at: new Date() };
             await sent.insertOne(record);
             ok(res, record);
       } catch (e) { next(e); }
@@ -106,4 +112,4 @@ const history = async (req, res, next) => {
       try { ok(res, await sent.find().sort({ at: -1 }).limit(30).toArray()); } catch (e) { next(e); }
 };
 
-module.exports = { config, register, unregister, ceo_only, people, send, history };
+module.exports = { inbox, config, register, unregister, ceo_only, people, send, history };
