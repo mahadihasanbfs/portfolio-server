@@ -394,7 +394,12 @@ const callback = async (req, res) => {
       try {
             const provider = req.params.provider;
             const { code, state, error, error_description } = req.query;
-            const claims = jwt.verify(String(state || ""), JWT_SECRET);
+            // Without `state` there is no proof of who started this: say what did arrive (names only, never values).
+            if (!state) {
+                  const got = Object.keys(req.query).join(", ") || "nothing";
+                  return back({ error: String(error_description || `The sign-in came back without its security code (received: ${got}). Start again with the Connect button.`).slice(0, 300) });
+            }
+            const claims = jwt.verify(String(state), JWT_SECRET);
             if (claims.purpose !== "social" || claims.provider !== provider || !Object.hasOwn(PROVIDERS, provider)) throw new Error("Invalid sign-in state");
             if (error || !code) return back({ error: String(error_description || error || "Sign-in was cancelled").slice(0, 300) });
             await load_keys();
