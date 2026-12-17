@@ -108,8 +108,17 @@ const send = async (req, res, next) => {
       } catch (e) { next(e); }
 };
 
-const history = async (req, res, next) => {
-      try { ok(res, await sent.find().sort({ at: -1 }).limit(30).toArray()); } catch (e) { next(e); }
+// Automatic alerts (a new meeting). Saved with the announcements so the Android app collects them too.
+const notify = async (userIds, { title, body, url }) => {
+      if (!userIds.length) return;
+      const message = { title: String(title).slice(0, 80), body: String(body).slice(0, 500), url };
+      const list = await devices.find({ userId: { $in: userIds } }).toArray();
+      const results = await Promise.all(list.map((d) => deliver(d, message)));
+      await sent.insertOne({ ...message, system: true, recipients: userIds.length, devices: list.length, delivered: results.filter(Boolean).length, targets: userIds, by: "System", at: new Date() });
 };
 
-module.exports = { inbox, config, register, unregister, ceo_only, people, send, history };
+const history = async (req, res, next) => {
+      try { ok(res, await sent.find({ system: { $ne: true } }).sort({ at: -1 }).limit(30).toArray()); } catch (e) { next(e); }
+};
+
+module.exports = { inbox, config, register, unregister, ceo_only, people, send, history, notify };

@@ -152,7 +152,7 @@ const api = async (url, { method = "GET", body } = {}) => {
 };
 
 // Creates the Calendar event with a Meet link. Returns { eventId, meetLink } or null when Google is not connected.
-const create_meet = async ({ id, title, description, start, end, attendee }) => {
+const create_meet = async ({ id, title, description, start, end, attendee, attendees = attendee ? [attendee] : [] }) => {
       const json = await api(`${CAL}?conferenceDataVersion=1&sendUpdates=none`, {
             method: "POST",
             body: {
@@ -160,7 +160,7 @@ const create_meet = async ({ id, title, description, start, end, attendee }) => 
                   description,
                   start: { dateTime: start.toISOString() },
                   end: { dateTime: end.toISOString() },
-                  attendees: attendee ? [{ email: attendee.email, displayName: attendee.name }] : [],
+                  attendees: attendees.map(a => ({ email: a.email, displayName: a.name })),
                   conferenceData: { createRequest: { requestId: `bfs-${id}`, conferenceSolutionKey: { type: "hangoutsMeet" } } },
                   reminders: { useDefault: true },
             },

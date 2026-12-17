@@ -33,6 +33,7 @@ const discord_router = require('./Routers/discord_router');
 const whatsapp_router = require('./Routers/whatsapp_router');
 const social_router = require('./Routers/social_router');
 const push_router = require('./Routers/push_router');
+const passkey_router = require('./Routers/passkey_router');
 const discord = require('./Modules/discord_module');
 const docs_auth = require('./Middleware/docs_auth');
 
@@ -86,6 +87,8 @@ if (process.env.VERCEL) {
 app.use('/api/v1/mail/gmail', express.json({ limit: '42mb' }));
 // Blog posts carry long HTML (and inline base64 images from the editor): the 100kb default rejects them.
 app.use('/api/v1/blog', express.json({ limit: '50mb' }));
+// Issue reports carry screenshots inside the description.
+app.use('/api/v1/issue', express.json({ limit: '4mb' }));
 app.use(express.json());
 
 // API reference: login page until signed in, then the docs.
@@ -125,6 +128,7 @@ app.use('/api/v1/access', access_router);
 app.use('/api/v1/sales', sales_router);
 app.use('/api/v1/discord', discord_router);
 app.use('/api/v1/push', push_router);
+app.use('/api/v1/passkey', passkey_router);
 app.use('/api/v1/whatsapp', whatsapp_router);
 app.use('/api/v1/social', social_router);
 app.use('/api/v2/image', imageRouter2);

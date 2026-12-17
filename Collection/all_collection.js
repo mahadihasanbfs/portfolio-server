@@ -17,6 +17,8 @@ const client = new MongoClient(uri, {
 const images_collection = client.db("images").collection("images");
 const image_collection = client.db("images").collection("image");
 const user_collection = client.db("users").collection("user");
+const passkey_collection = client.db("users").collection("passkeys");
+const passkey_challenge_collection = client.db("users").collection("passkey_challenges");
 const blogs_collection = client.db("content").collection("blogs");
 const project_collection = client.db("content").collection("project");
 const testimonial_collection = client.db("content").collection("project");
@@ -82,7 +84,7 @@ module.exports = {
       acc_counters_collection,
       meeting_collection,
       images_collection,
-      user_collection,
+      user_collection, passkey_collection, passkey_challenge_collection,
       blogs_collection,
       job_collection,
       project_collection,
