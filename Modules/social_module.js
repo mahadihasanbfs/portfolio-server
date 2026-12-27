@@ -393,15 +393,17 @@ const callback = async (req, res) => {
       const back = (query) => res.redirect(`${FRONTEND}/dashboard/social-handle?${new URLSearchParams(query)}`);
       try {
             const provider = req.params.provider;
-            const { code, state, error, error_description } = req.query;
+            const { code, state, error, error_description, error_message } = req.query;
+            // Facebook reports a refused sign-in as error_code + error_message, without `state`.
+            const reason = error_description || error_message;
             // Without `state` there is no proof of who started this: say what did arrive (names only, never values).
             if (!state) {
                   const got = Object.keys(req.query).join(", ") || "nothing";
-                  return back({ error: String(error_description || `The sign-in came back without its security code (received: ${got}). Start again with the Connect button.`).slice(0, 300) });
+                  return back({ error: String(reason || `The sign-in came back without its security code (received: ${got}). Start again with the Connect button.`).slice(0, 300) });
             }
             const claims = jwt.verify(String(state), JWT_SECRET);
             if (claims.purpose !== "social" || claims.provider !== provider || !Object.hasOwn(PROVIDERS, provider)) throw new Error("Invalid sign-in state");
-            if (error || !code) return back({ error: String(error_description || error || "Sign-in was cancelled").slice(0, 300) });
+            if (error || !code) return back({ error: String(reason || error || "Sign-in was cancelled").slice(0, 300) });
             await load_keys();
             await PROVIDERS[provider].connect(String(code), claims);
             back({ connected: provider });

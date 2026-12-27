@@ -90,9 +90,17 @@ const update = async (req, res, next) => {
                   }
                   set.managerId = mid;
             }
-            if (!Object.keys(set).length) return bad(res, "Nothing to update");
+            // Website team order: 1 shows first. Blank hides the person from the public Team section.
+            const unset = {};
+            if (body.slot !== undefined) {
+                  const raw = String(body.slot ?? "").trim();
+                  if (raw === "") unset.slot = "";
+                  else if (!/^\d{1,3}$/.test(raw) || Number(raw) < 1) return bad(res, "Website order must be a whole number from 1 to 999");
+                  else set.slot = Number(raw);
+            }
+            if (!Object.keys(set).length && !Object.keys(unset).length) return bad(res, "Nothing to update");
 
-            await user_collection.updateOne({ _id: target._id }, { $set: set });
+            await user_collection.updateOne({ _id: target._id }, { ...(Object.keys(set).length && { $set: set }), ...(Object.keys(unset).length && { $unset: unset }) });
             const { password, ...user } = await user_collection.findOne({ _id: target._id });
             ok(res, "Employee updated", user);
       } catch (e) { next(e); }

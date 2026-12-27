@@ -310,7 +310,7 @@ const get_all_users = async (req, res, next) => {
             // Signed out (the public Team / About pages): names, roles and photos only. Staff get the full profile, never the password or bank/salary.
             const projection = req.user
                   ? { password: 0, resetToken: 0, resetTokenExpiry: 0, salary: 0 }
-                  : { name: 1, designation: 1, possition: 1, image: 1, linkedin: 1 };
+                  : { name: 1, designation: 1, possition: 1, image: 1, linkedin: 1, slot: 1 };
             const users = await user_collection.find({ email: { $ne: email } }, { projection }).toArray();
             res.send({
                   success: true,
